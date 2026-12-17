@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Numerics;
 
 public sealed class BayesianSkipStrategy : ISkipStrategy
 {
@@ -45,8 +43,6 @@ public sealed class BayesianSkipStrategy : ISkipStrategy
         }
     }
 
-    private readonly record struct Bounds(BigInteger Lower, BigInteger Upper);
-
     public bool[] DecideDay(int day, IReadOnlyStudentHistory history)
     {
         bool[] attend = new bool[Subjects];
@@ -78,77 +74,87 @@ public sealed class BayesianSkipStrategy : ISkipStrategy
             state = state.Next(answers);
         }
 
-        int skips = Choose(state, day, bank, seen);
+        int skips = ChooseWithMargin(state, day, bank, seen);
         for (int subject = 0; subject < Subjects; subject++)
             attend[subject] = (skips & (1 << subject)) == 0;
         return attend;
     }
 
-    private static int Choose(State state, int day, int bank, int seen)
+    private static int ChooseWithMargin(State state, int day, int bank, int seen)
     {
         int eligible = Eligible(state);
-        if (day >= FixedPolicyDay || eligible == 0)
+        if (eligible == 0 || day > FixedPolicyDay)
             return eligible;
         if (seen == 0)
             return day >= 8 ? eligible : 0;
 
-        int certain = 0;
-        int uncertain = 0;
-        int remaining = LastDay - day;
         int unit = 1 << (day - 2);
-        Span<int> rows = stackalloc int[Subjects];
+        int remaining = LastDay - day;
+        int count = 0;
+        long totalWeight = 1;
+        double predictable = 0;
+        Span<int> weights = stackalloc int[Subjects];
+        Span<double> trust = stackalloc double[Subjects];
+        Span<int> order = stackalloc int[Subjects];
+        int length = 0;
+
         for (int subject = 0; subject < Subjects; subject++)
         {
-            int bit = 1 << subject;
-            if ((eligible & bit) == 0)
-                continue;
             int weight = Weight(state.Rules(subject));
-            int odds = 15 + 2 * weight * unit;
-            if (odds <= 15 * bank)
+            if (weight == 0)
                 continue;
 
-            Int128 reliable = 1;
-            Int128 total = 1;
-            int peers = 0;
-            int active = 0;
-            for (int other = 0; other < Subjects; other++)
+            weights[subject] = weight;
+            totalWeight *= weight;
+            count++;
+
+            int evidence = weight * unit;
+            trust[subject] = (double)evidence / (evidence + 15);
+            predictable += trust[subject];
+
+            if ((eligible & (1 << subject)) == 0)
+                continue;
+
+            int pos = length++;
+            while (pos > 0 && weights[order[pos - 1]] < weight)
             {
-                int otherWeight = Weight(state.Rules(other));
-                if (other == subject || otherWeight == 0)
-                    continue;
-                reliable *= otherWeight * unit;
-                total *= otherWeight * unit + 15;
-                peers++;
-                if ((seen & (1 << other)) != 0)
-                    active++;
+                order[pos] = order[pos - 1];
+                pos--;
             }
-
-            Int128 gain = 2 * (odds - 15) * reliable;
-            Int128 loss = 2 * odds * total;
-            int upper = 2 * (bank + peers * (remaining + 1)) - active * (remaining - peers);
-            int lower = 2 * bank + peers * (remaining + 1 - 3 * Subjects);
-            if (loss <= 15 * reliable * lower)
-                continue;
-            if (gain > 15 * total * upper)
-            {
-                certain |= bit;
-                continue;
-            }
-
-            Int128 expected = (Int128)WeightedSilences(state, bit, remaining, rows) << ((day - 2) * peers);
-            int missed = peers * (Subjects + FixedPolicyDay - 1 - day);
-            if (loss <= 15 * (2 * reliable * (bank - missed) + expected))
-                continue;
-            Int128 maximum = 2 * total * (bank + peers) + expected + 2 * (total - reliable) * peers * remaining;
-            if (gain > 15 * maximum)
-                certain |= bit;
-            else
-                uncertain |= bit;
+            order[pos] = subject;
         }
-        if (uncertain == 0)
-            return certain;
 
-        return Resolve(state, day, bank, certain, uncertain);
+        int skips = 0;
+        Span<int> rows = stackalloc int[Subjects];
+        for (int pos = 0; pos < length; pos++)
+        {
+            int subject = order[pos];
+            int bit = 1 << subject;
+            double odds = 1 + 2.0 * weights[subject] * unit / 15;
+            int earned = bank + int.PopCount(skips);
+            if (odds <= 0.85 * earned)
+                break;
+            if (odds > earned + (count - 1) * remaining && odds > 0.85 * (bank + 2.5 * remaining) + int.PopCount(skips))
+            {
+                skips |= bit;
+                continue;
+            }
+
+            double future = 0;
+            if (count > 1)
+            {
+                long silences = WeightedSilences(state, bit, remaining, rows);
+                double potential = silences / (2.0 * (totalWeight / weights[subject]));
+                future = potential * (predictable - trust[subject]) / (count - 1);
+            }
+
+            double loss = earned + future;
+            double reference = 0.85 * (bank + 2.5 * remaining) + int.PopCount(skips);
+            double threshold = Math.Clamp(reference, 0.85 * loss, 2 * loss);
+            if (odds > threshold)
+                skips |= bit;
+        }
+        return skips;
     }
 
     private static int Eligible(State state)
@@ -248,273 +254,6 @@ public sealed class BayesianSkipStrategy : ISkipStrategy
         }
         return total;
     }
-
-    private static int ActiveMask(State state)
-    {
-        int mask = 0;
-        for (int subject = 0; subject < Subjects; subject++)
-        {
-            if (state.Rules(subject) != 0)
-                mask |= 1 << subject;
-        }
-        return mask;
-    }
-
-    private static bool PredictAll(State state, int prediction, out int answers)
-    {
-        answers = 0;
-        for (int subject = 0; subject < Subjects; subject++)
-        {
-            int rules = state.Rules(subject);
-            if ((prediction & rules) == 0)
-                continue;
-            if ((prediction & rules) != rules)
-                return false;
-            answers |= 1 << subject;
-        }
-        return true;
-    }
-
-    private static bool TryForecast(State state, int remaining, int active, out int twiceSilences)
-    {
-        twiceSilences = 0;
-        int influenced = 0;
-        Span<int> impulses = stackalloc int[Subjects];
-        int count = 0;
-        for (int subject = 0; subject < Subjects; subject++)
-        {
-            if ((active & (1 << subject)) == 0)
-                impulses[count++] = 1 << subject;
-        }
-        int prediction = state.Prediction;
-        int total = int.PopCount(active);
-        for (int step = 0; step < Subjects; step++)
-        {
-            if (!PredictAll(state, prediction, out int answers))
-                return false;
-            prediction = Predictions[answers];
-            if (step < remaining)
-                twiceSilences += 2 * (total - int.PopCount(answers & ~influenced)) - int.PopCount(influenced);
-            for (int index = 0; index < count; index++)
-            {
-                if (!PredictAll(state, Predictions[impulses[index]], out int response))
-                    return false;
-                impulses[index] = response;
-                influenced |= response;
-            }
-        }
-        if (remaining > Subjects)
-            twiceSilences += (remaining - Subjects) * (2 * total - int.PopCount(influenced));
-        return true;
-    }
-
-    private static BigInteger Mass(State state, int day, int horizon, bool onlyDeterministic = false)
-    {
-        BigInteger mass = BigInteger.One << (1 + Subjects * (horizon - day));
-        for (int subject = 0; subject < Subjects; subject++)
-        {
-            int weight = Weight(state.Rules(subject));
-            BigInteger deterministic = (BigInteger)weight << (day - 2);
-            mass *= onlyDeterministic && weight > 0 ? deterministic : deterministic + 15;
-        }
-        return mass;
-    }
-
-    private readonly record struct Tail(BigInteger MinChance, BigInteger MaxChance,
-        BigInteger MinSkips, BigInteger MaxSkips)
-    {
-        public Bounds Score(int bank) => new Bounds(bank * MinChance + MinSkips, bank * MaxChance + MaxSkips);
-    }
-
-    private static Tail EvaluateTail(State state, int day, int horizon, int minActive,
-        Dictionary<(State, int), Tail> tails)
-    {
-        if (tails.TryGetValue((state, day), out Tail result))
-            return result;
-
-        int active = ActiveMask(state);
-        if (day >= horizon || int.PopCount(active) < minActive || active == 0)
-        {
-            BigInteger total = Mass(state, day, horizon);
-            if (active == 0 || day > LastDay)
-                result = new Tail(total, total, 0, 0);
-            else
-            {
-                BigInteger reliable = Mass(state, day, horizon, true);
-                int remaining = LastDay + 1 - day;
-                int maximum = remaining * int.PopCount(active);
-                if (TryForecast(state, remaining, active, out int twiceExpected))
-                {
-                    BigInteger expected = (reliable * twiceExpected) >> 1;
-                    result = new Tail(reliable, total, expected, expected + (total - reliable) * maximum);
-                }
-                else
-                    result = new Tail(reliable, total, 0, total * maximum);
-            }
-        }
-        else
-        {
-            int skips = Eligible(state);
-            int extra = int.PopCount(skips);
-            BigInteger minChance = 0, maxChance = 0, minSkips = 0, maxSkips = 0;
-            for (int answers = 0; answers < Outcomes; answers++)
-            {
-                if ((answers & skips) != 0)
-                    continue;
-                Tail child = EvaluateTail(state.Next(answers), day + 1, horizon, minActive, tails);
-                minChance += child.MinChance;
-                maxChance += child.MaxChance;
-                minSkips += child.MinSkips;
-                maxSkips += child.MaxSkips;
-            }
-            result = new Tail(minChance, maxChance, minSkips + extra * minChance, maxSkips + extra * maxChance);
-        }
-
-        tails[(state, day)] = result;
-        return result;
-    }
-
-    private static int Resolve(State state, int day, int bank, int certain, int uncertain)
-    {
-        int initial = int.PopCount(ActiveMask(state));
-        foreach (int horizon in new[] { 13, 15, 18, 22, 30, 48, 101 })
-        {
-            var tails = new Dictionary<(State, int), Tail>();
-            var memo = new Dictionary<(State, int, int), Bounds>();
-            int minActive = horizon switch
-            {
-                13 => initial - 1,
-                15 => initial - 2,
-                18 => initial - 3,
-                _ => 0
-            };
-            Search(state, day, bank, certain, uncertain, horizon, minActive, memo, tails, out int best, comparePlans: true);
-            if (best >= 0)
-                return best;
-        }
-        throw new InvalidOperationException("The full horizon must resolve every decision.");
-    }
-
-    private static Bounds Value(State state, int day, int bank, int horizon, int minActive,
-        Dictionary<(State, int, int), Bounds> memo, Dictionary<(State, int), Tail> tails)
-    {
-        if (day >= FixedPolicyDay)
-            return EvaluateTail(state, day, horizon, minActive, tails).Score(bank);
-        var key = (state, day, bank);
-        if (memo.TryGetValue(key, out Bounds value))
-            return value;
-        int active = ActiveMask(state);
-        int count = int.PopCount(active);
-        int remaining = LastDay + 1 - day;
-        if (count < minActive || count == 0)
-        {
-            BigInteger total = Mass(state, day, horizon);
-            int maximum = remaining * count;
-            value = new Bounds(bank * total, (bank + maximum) * total);
-        }
-        else
-        {
-            int eligible = Eligible(state);
-            int certain = 0;
-            for (int bits = eligible; bits != 0; bits &= bits - 1)
-            {
-                int subject = int.TrailingZeroCount(bits);
-                int odds = 15 + (Weight(state.Rules(subject)) << (day - 1));
-                if (odds <= 15 * bank)
-                    eligible &= ~(1 << subject);
-                else if (odds * Mass(state, day, horizon, true) >
-                    15 * (bank + remaining * (count - 1)) * Mass(state, day, horizon))
-                    certain |= 1 << subject;
-            }
-            value = Search(state, day, bank, certain, eligible & ~certain, horizon, minActive, memo, tails, out _);
-        }
-        memo[key] = value;
-        return value;
-    }
-
-    private static bool Equivalent(State state, int left, int right)
-    {
-        if (int.PopCount(left) != int.PopCount(right))
-            return false;
-        for (int bits = left; bits != 0; bits &= bits - 1)
-        {
-            int rules = state.Rules(int.TrailingZeroCount(bits));
-            int matches = right;
-            while (matches != 0 && state.Rules(int.TrailingZeroCount(matches)) != rules)
-                matches &= matches - 1;
-            if (matches == 0)
-                return false;
-            right ^= matches & -matches;
-        }
-        return true;
-    }
-
-    private static Bounds Search(State state, int day, int bank, int certain, int uncertain,
-        int horizon, int minActive, Dictionary<(State, int, int), Bounds> memo, Dictionary<(State, int), Tail> tails, out int best,
-        bool comparePlans = false)
-    {
-        Bounds[] values = new Bounds[Outcomes];
-        Bounds[] gains = comparePlans ? new Bounds[Outcomes] : Array.Empty<Bounds>();
-        Bounds[] results = new Bounds[Subjects + 1];
-        int baseBank = bank + int.PopCount(certain);
-        for (int answers = 0; answers < Outcomes; answers++)
-        {
-            if ((answers & certain) != 0)
-                continue;
-            State next = state.Next(answers);
-            int maxExtra = int.PopCount(uncertain & ~answers);
-            for (int extra = 0; extra <= maxExtra; extra++)
-                results[extra] = Value(next, day + 1, baseBank + extra, horizon, minActive, memo, tails);
-            BigInteger survival = !comparePlans || maxExtra == 0 ? 0 : Mass(next, day + 1, horizon, true);
-            BigInteger total = !comparePlans || maxExtra == 0 ? 0 : Mass(next, day + 1, horizon);
-            for (int plan = uncertain; ; plan = (plan - 1) & uncertain)
-            {
-                if ((plan & answers) == 0)
-                {
-                    int extra = int.PopCount(plan);
-                    Bounds child = results[extra];
-                    values[plan] = new Bounds(values[plan].Lower + child.Lower, values[plan].Upper + child.Upper);
-                    if (comparePlans && extra > 0)
-                    {
-                        BigInteger lower = BigInteger.Max(extra * survival, child.Lower - results[0].Upper);
-                        BigInteger upper = BigInteger.Min(extra * total, child.Upper - results[0].Lower);
-                        gains[plan] = new Bounds(gains[plan].Lower + lower, gains[plan].Upper + upper);
-                    }
-                }
-                else if (comparePlans)
-                    gains[plan] = new Bounds(gains[plan].Lower - results[0].Upper, gains[plan].Upper - results[0].Lower);
-                if (plan == 0)
-                    break;
-            }
-        }
-
-        best = 0;
-        BigInteger lowerValue = values[0].Lower;
-        BigInteger upperValue = values[0].Upper;
-        for (int plan = uncertain; plan != 0; plan = (plan - 1) & uncertain)
-        {
-            lowerValue = BigInteger.Max(lowerValue, values[plan].Lower);
-            upperValue = BigInteger.Max(upperValue, values[plan].Upper);
-            if (comparePlans && gains[plan].Lower > gains[best].Lower)
-                best = plan;
-        }
-
-        if (!comparePlans)
-            return new Bounds(lowerValue, upperValue);
-
-        for (int plan = uncertain; ; plan = (plan - 1) & uncertain)
-        {
-            if (plan != best && !Equivalent(state, plan, best) && gains[plan].Upper > gains[best].Lower)
-            {
-                best = -1;
-                return new Bounds(lowerValue, upperValue);
-            }
-            if (plan == 0)
-                break;
-        }
-        best |= certain;
-        return new Bounds(lowerValue, upperValue);
-    }
 }
 
 #if !SKIPMASTER_EXTERNAL_CONTRACT
@@ -531,23 +270,12 @@ public enum Subject
 public interface ISkipStrategy
 {
     string Name { get; }
-
-    /// <summary>
-    /// Решение на день: для каждого предмета — идти на пару (true) или прогулять (false).
-    /// Вызывается один раз в начале каждого дня, до того как станут известны сегодняшние исходы.
-    /// </summary>
     bool[] DecideDay(int day, IReadOnlyStudentHistory history);
 }
 
 public interface IReadOnlyStudentHistory
 {
-    /// <summary>Был ли студент на паре по предмету в указанный день.</summary>
     bool Attended(int day, Subject subject);
-
-    /// <summary>
-    /// Спросили ли по предмету в указанный день — известно только если Attended(day, subject) == true.
-    /// Если информации еще нет то null
-    /// </summary>
     bool? WasAsked(int day, Subject subject);
 }
 #endif
