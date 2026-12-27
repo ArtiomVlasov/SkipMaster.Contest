@@ -1,0 +1,62 @@
+name: skipmaster
+
+x-service: &service
+  image: skipmaster-labs:local
+  pull_policy: never
+  environment:
+    SKIPMASTER_RABBITMQ: ${SKIPMASTER_RABBITMQ:-}
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+    interval: 1s
+    timeout: 2s
+    retries: 30
+
+services:
+  history:
+    <<: *service
+    build: .
+    command: ["services/SkipMaster.Services.dll", "history"]
+    ports: ["127.0.0.1:5180:8080"]
+
+  teacher-0:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "Calculus"]
+    ports: ["127.0.0.1:5181:8080"]
+
+  teacher-1:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "LinearAlgebra"]
+    ports: ["127.0.0.1:5182:8080"]
+
+  teacher-2:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "DiscreteMath"]
+    ports: ["127.0.0.1:5183:8080"]
+
+  teacher-3:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "Programming"]
+    ports: ["127.0.0.1:5184:8080"]
+
+  teacher-4:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "Physics"]
+    ports: ["127.0.0.1:5185:8080"]
+
+  teacher-5:
+    <<: *service
+    command: ["services/SkipMaster.Services.dll", "teacher", "English"]
+    ports: ["127.0.0.1:5186:8080"]
+
+  student:
+    image: skipmaster-labs:local
+    pull_policy: never
+    command: ["student/SkipMaster.Student.dll"]
+    depends_on:
+      history: { condition: service_healthy }
+      teacher-0: { condition: service_healthy }
+      teacher-1: { condition: service_healthy }
+      teacher-2: { condition: service_healthy }
+      teacher-3: { condition: service_healthy }
+      teacher-4: { condition: service_healthy }
+      teacher-5: { condition: service_healthy }

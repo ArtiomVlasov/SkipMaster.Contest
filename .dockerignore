@@ -1,0 +1,8 @@
+**
+!src/
+!src/SkipMaster.Domain/
+!src/SkipMaster.Services/
+!src/SkipMaster.Student/
+**/bin/
+**/obj/
+**/.git/

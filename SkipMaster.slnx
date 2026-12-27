@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SkipMaster.Domain/SkipMaster.Domain.csproj" />
+    <Project Path="src/SkipMaster.Lab1/SkipMaster.Lab1.csproj" />
+    <Project Path="src/SkipMaster.Lab2/SkipMaster.Lab2.csproj" />
+    <Project Path="src/SkipMaster.Lab4/SkipMaster.Lab4.csproj" />
+    <Project Path="src/SkipMaster.Services/SkipMaster.Services.csproj" />
+    <Project Path="src/SkipMaster.Storage/SkipMaster.Storage.csproj" />
+    <Project Path="src/SkipMaster.Student/SkipMaster.Student.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SkipMaster.IntegrationTests/SkipMaster.IntegrationTests.csproj" />
+    <Project Path="tests/SkipMaster.Tests/SkipMaster.Tests.csproj" />
+  </Folder>
+</Solution>

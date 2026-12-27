@@ -1,0 +1,26 @@
+x-queue: &queue
+  environment:
+    SKIPMASTER_RABBITMQ: amqp://skipmaster:skipmaster@rabbitmq:5672
+  depends_on:
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: skipmaster
+      RABBITMQ_DEFAULT_PASS: skipmaster
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_protocol_listener", "amqp"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  history: *queue
+  teacher-0: *queue
+  teacher-1: *queue
+  teacher-2: *queue
+  teacher-3: *queue
+  teacher-4: *queue
+  teacher-5: *queue
