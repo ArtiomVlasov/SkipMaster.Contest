@@ -37,7 +37,7 @@ if (isHistory)
     {
         app.MapPost("/lessons", (Lesson lesson) =>
         {
-            if (!history.Save(lesson))
+            if (!history.Save(lesson, out _))
                 return Results.BadRequest();
             return Results.NoContent();
         });
@@ -56,7 +56,7 @@ if (isHistory)
         catch (TimeoutException)
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            await context.Response.WriteAsync("Получены не все шесть результатов за день.");
+            await context.Response.WriteAsync("Получены не все результаты за день.");
         }
     });
 
@@ -72,7 +72,10 @@ if (isHistory)
     {
         if (day < 0 || day > SemesterCalendar.Length || !Enum.IsDefined(course))
             return Results.BadRequest();
-        return Results.Ok(await history.WasAsked(day, course, token));
+        bool? asked = await history.WasAsked(day, course, token);
+        if (asked == null)
+            return Results.NotFound();
+        return Results.Ok(asked.Value);
     });
 }
 else
@@ -84,6 +87,7 @@ else
             return Results.BadRequest();
 
         bool asked = await teacher.Ask(day, historyClient, token);
+        bool expelled = !attended && asked;
         Lesson lesson = new Lesson();
         lesson.Day = day;
         lesson.Subject = subject;
@@ -95,10 +99,11 @@ else
         }
         else
         {
+            lesson.Expelled = expelled;
             await queue.Publish(lesson, token);
         }
 
-        return Results.Ok(new { asked, expelled = !attended && asked });
+        return Results.Ok(new { asked, expelled });
     });
 }
 

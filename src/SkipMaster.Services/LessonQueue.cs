@@ -58,8 +58,13 @@ public class LessonQueue
             try
             {
                 Lesson? lesson = JsonSerializer.Deserialize<Lesson>(message.Body.Span);
-                if (lesson != null && history.Save(lesson))
+                if (lesson != null && history.Save(lesson, out bool dayCompleted))
                 {
+                    if (dayCompleted)
+                    {
+                        byte[] day = JsonSerializer.SerializeToUtf8Bytes(lesson.Day);
+                        await channel.BasicPublishAsync("", name + ".ready", mandatory: true, body: day);
+                    }
                     await channel.BasicAckAsync(message.DeliveryTag, multiple: false);
                     return;
                 }
