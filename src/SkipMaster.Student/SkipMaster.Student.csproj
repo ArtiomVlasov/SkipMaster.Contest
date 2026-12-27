@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../SkipMaster.Domain/SkipMaster.Domain.csproj" />
+    <PackageReference Include="RabbitMQ.Client" Version="7.2.1" />
   </ItemGroup>
 </Project>

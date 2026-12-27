@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SkipMaster.Domain\SkipMaster.Domain.csproj" />
+    <ProjectReference Include="..\..\src\SkipMaster.Services\SkipMaster.Services.csproj" />
   </ItemGroup>
 
 </Project>

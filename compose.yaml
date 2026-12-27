@@ -51,6 +51,8 @@ services:
   student:
     image: skipmaster-labs:local
     pull_policy: never
+    environment:
+      SKIPMASTER_RABBITMQ: ${SKIPMASTER_RABBITMQ:-}
     command: ["student/SkipMaster.Student.dll"]
     depends_on:
       history: { condition: service_healthy }

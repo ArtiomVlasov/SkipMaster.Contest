@@ -1,9 +1,13 @@
 using System.Net.Http.Json;
 using SkipMaster.Domain;
+using SkipMaster.Student;
 
 int historyPort = int.Parse(Environment.GetEnvironmentVariable("SKIPMASTER_PORT") ?? "5180");
 bool inDocker = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
 string historyUrl = inDocker ? "http://history:8080" : $"http://127.0.0.1:{historyPort}";
+string? broker = Environment.GetEnvironmentVariable("SKIPMASTER_RABBITMQ");
+string session = Environment.GetEnvironmentVariable("SKIPMASTER_SESSION") ?? "local";
+await using DayReadyQueue? readyQueue = await DayReadyQueue.Connect(broker, "skipmaster." + session + ".ready");
 using HttpClient client = new HttpClient();
 client.Timeout = TimeSpan.FromSeconds(20);
 BayesianStudent student = new BayesianStudent();
@@ -29,8 +33,15 @@ for (int day = 1; day <= SemesterCalendar.Length; day++)
         askedToday.SetAsked(subject, answer.Asked);
     }
 
-    using HttpResponseMessage ready = await client.GetAsync($"{historyUrl}/days/{day}/ready");
-    ready.EnsureSuccessStatusCode();
+    if (readyQueue == null)
+    {
+        using HttpResponseMessage ready = await client.GetAsync($"{historyUrl}/days/{day}/ready");
+        ready.EnsureSuccessStatusCode();
+    }
+    else
+    {
+        await readyQueue.WaitForDay(day);
+    }
 
     DayVerdict verdict = dean.Review(decision, askedToday);
     if (verdict.Expelled)

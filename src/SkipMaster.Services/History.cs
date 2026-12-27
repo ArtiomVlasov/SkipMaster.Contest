@@ -27,8 +27,9 @@ public class History
         ready[0].SetResult();
     }
 
-    public bool Save(Lesson lesson)
+    public bool Save(Lesson lesson, out bool dayCompleted)
     {
+        dayCompleted = false;
         if (lesson.Day < 1 || lesson.Day > SemesterCalendar.Length || !Enum.IsDefined(lesson.Subject))
             return false;
 
@@ -40,7 +41,10 @@ public class History
 
             results.Add(lesson.Subject, lesson.Asked);
             if (results.Count == Subjects.Count)
+            {
                 ready[lesson.Day].SetResult();
+                dayCompleted = true;
+            }
             return true;
         }
     }

@@ -24,3 +24,4 @@ services:
   teacher-3: *queue
   teacher-4: *queue
   teacher-5: *queue
+  student: *queue

@@ -37,7 +37,7 @@ if (isHistory)
     {
         app.MapPost("/lessons", (Lesson lesson) =>
         {
-            if (!history.Save(lesson))
+            if (!history.Save(lesson, out _))
                 return Results.BadRequest();
             return Results.NoContent();
         });
