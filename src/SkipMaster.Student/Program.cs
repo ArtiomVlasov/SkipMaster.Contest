@@ -18,6 +18,8 @@ for (int day = 1; day <= SemesterCalendar.Length; day++)
 {
     DayDecision decision = student.Decide();
     DayJournal askedToday = DayJournal.Empty();
+    if (readyQueue != null)
+        readyQueue.BeginDay(day);
 
     foreach (Subject subject in Subjects.All)
     {
@@ -31,6 +33,8 @@ for (int day = 1; day <= SemesterCalendar.Length; day++)
         if (answer == null)
             throw new InvalidOperationException("Преподаватель не вернул результат пары.");
         askedToday.SetAsked(subject, answer.Asked);
+        if (readyQueue != null && answer.Expelled)
+            break;
     }
 
     if (readyQueue == null)
@@ -62,4 +66,5 @@ return 0;
 class TeacherAnswer
 {
     public bool Asked { get; set; }
+    public bool Expelled { get; set; }
 }
